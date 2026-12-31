@@ -103,8 +103,8 @@ interface axi_if (input bit ACLK, Areset_n);
  endclocking:mon_cb
  
  // Define modport for Driver & Monitor 
-  modport drv_mp (clocking drv_cb, input ACLK,Areset_n);
- modport mon_mp (clocking mon_cb, input ACLK,Areset_n);  
+//  modport drv_mp (clocking drv_cb, input ACLK,Areset_n);
+// modport mon_mp (clocking mon_cb, input ACLK,Areset_n);  
 
  
 endinterface:axi_if
