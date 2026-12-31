@@ -30,7 +30,7 @@ class axi_agent extends uvm_agent;
        
     uvm_config_db #(virtual axi_if)::set(this,"*","vif",axi_agt_cfg.vif);
        //AXI-MONITOR
-       //axi_mon=axi_monitor::type_id::create("axi_mon",this);
+       axi_mon=axi_monitor::type_id::create("axi_mon",this);
        
        //AXI-DRIVER & SEQR base on agent type - active or passive
        if(axi_agt_cfg.is_active==UVM_ACTIVE) begin
