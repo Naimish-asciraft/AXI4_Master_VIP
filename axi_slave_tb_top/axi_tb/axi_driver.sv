@@ -9,18 +9,18 @@ class axi_driver extends uvm_driver#(axi_seq_item);
   `uvm_component_utils(axi_driver)
   
  //declare indivual channel transaction
-  axi_seq_item aw_queue[$];
-  axi_seq_item w_queue[$];
-  axi_seq_item b_queue[bit [7:0]][$]; //with same ID response will work as a fifo & diff will excute outstanding
+  axi_seq_item  aw_queue[$];
+  axi_seq_item  w_queue[$];
+  axi_seq_item  b_queue[bit [7:0]][$]; //with same ID response will work as a fifo & diff will excute outstanding
   
   //set number of outstanding transactions
-  int unsigned max_outstand=10;
+  int unsigned max_outstanding=10;
   bit item_process=0;
   int unsigned currnet_trns=0;
   
   axi_agent_cfg agt_cfg;
   virtual axi_if vif;
-//new constructor
+ //new constructor
   function new(string name="axi_driver",uvm_component parent =null);
     super.new(name,parent);
   endfunction:new
@@ -72,11 +72,17 @@ class axi_driver extends uvm_driver#(axi_seq_item);
       join_any
       disable fork; 
         
-      if(!vif.Areset_n) begin
-      reset_all_signals();
-        wait(vif.Areset_n===1'b1);
+       if (!vif.Areset_n) begin
+        if (item_process) begin
+          seq_item_port.item_done();
+          item_process = 0;
+        end
+        currnet_trns = 0;
+        reset_all_signals();
+        wait (vif.Areset_n === 1'b1);
+        @(vif.drv_cb);
+        end
       end
-    end
   endtask:run_phase
  
  
@@ -111,17 +117,22 @@ class axi_driver extends uvm_driver#(axi_seq_item);
 
   task get_items();
  
-    axi_seq_item req;
+    axi_seq_item req, req_copy;
     // AW & W channel data transction get from seqr
     forever begin
-    wait((currnet_trns <  max_outstand)&& !item_process) ;
+    wait((currnet_trns <  max_outstanding)&& !item_process) ;
     seq_item_port.get_next_item(req); // get items request send to seqr
+    if(!$cast(req_copy,req.clone())) begin 
+    `uvm_fatal("CAST_ERR_IN_DRV","req clone is casting is failed in Driver");
+    end
     item_process=1; // for send response in driver through sequencer
-    currnet_trns++; 
+    currnet_trns++;
+    `uvm_info("CLONE_CHK",$sformatf("ORIG AWID=%0h wdata=%0p | CLONE AWID=%0h wdata=%0p",req.awid, req.wdata, req_copy.awid, req_copy.wdata),UVM_LOW); 
+    `uvm_info(get_full_name(),$sformatf("Item_process:%0b, currnet_trns:%0d ",item_process,currnet_trns), UVM_LOW);
     `uvm_info(get_full_name(),$sformatf("AWID:%0h AWADDR:%0h AWLEN=%0d AWSIZE=%0d ",req.awid,req.awaddr,req.awlen,req.awsize), UVM_LOW);
-    aw_queue.push_front(req); //store all AW-channel transcation 
-    w_queue.push_front(req);  //store all W-channel transcation
-    b_queue[req.awid].push_front(req);//store all B-channel transcation
+    aw_queue.push_front(req_copy); //store all AW-channel transcation 
+    w_queue.push_front(req_copy);  //store all W-channel transcation
+    b_queue[req.awid].push_front(req_copy);//store all B-channel transcation
    
     end
   endtask:get_items
@@ -133,45 +144,49 @@ class axi_driver extends uvm_driver#(axi_seq_item);
      //always get new AW transcation from queue and convert pin-level 
      //and send to DUT
      forever begin
-     wait (aw_queue.size() >0);
-     aw_seq=aw_queue.pop_back();    
-      //data will drive   
-      @(vif.drv_cb); 
-      vif.drv_cb.AWVALID <= 1'b1;
-      vif.drv_cb.AWID    <= aw_seq.awid;
-      vif.drv_cb.AWADDR  <= aw_seq.awaddr;
-      vif.drv_cb.AWBURST <= aw_seq.awburst;
-      vif.drv_cb.AWLEN   <= aw_seq.awlen;
-      vif.drv_cb.AWSIZE  <= aw_seq.awsize;
-      
-      //wait for AWREADY assert 1 
-      do begin
-      @(vif.drv_cb);
-      end while(!vif.drv_cb.AWREADY);  
-      
-      //once transaction is processed item_process will getted for next trans
-      if(item_process==1)begin
-      seq_item_port.item_done(); //send response to seqr
-      item_process=0;
-      end	   
-      
-      //to set vaild getted when not one trans in queue
-      if(aw_queue.size()==0) begin
-      vif.drv_cb.AWVALID <= 1'b0;
-      end 
+       wait (aw_queue.size() >0);
+       aw_seq=aw_queue.pop_back();// get from queue of aw_seq queue    
+       //data will drive pin-level  
+       vif.drv_cb.AWVALID <= 1'b1;
+       vif.drv_cb.AWID    <= aw_seq.awid;
+       vif.drv_cb.AWADDR  <= aw_seq.awaddr;
+       vif.drv_cb.AWBURST <= aw_seq.awburst;
+       vif.drv_cb.AWLEN   <= aw_seq.awlen;
+       vif.drv_cb.AWSIZE  <= aw_seq.awsize;
+        
+       //wait for AWREADY assert 1 
+       do begin
+       @(vif.drv_cb);
+       end while(!vif.drv_cb.AWREADY);  
+       
+       //once transaction is processed item_process will getted for next trans
+       if(item_process==1)begin
+       seq_item_port.item_done(); //send response to seqr
+       item_process=0;
+       end	   
+       
+       //to set vaild getted when not one trans in queue
+       if(aw_queue.size()==0) begin
+       vif.drv_cb.AWVALID <= 1'b0;
+       end 
      end
  endtask :AW_channel
   
   //Write Data transaction
    task W_channel();
-    @(vif.drv_cb);
-    //data will drive
-     foreach(req.wdata[i]) begin 
+     axi_seq_item w_seq;
+     forever begin
+      //wait for data in queue
+      wait(w_queue.size()>0)
+      //get transaction from queue
+      w_seq=w_queue.pop_back();
+     //data will drive
+     foreach(w_seq.wdata[i]) begin 
        
        vif.drv_cb.WVALID <= 1'b1;
-       vif.drv_cb.WDATA  <= req.wdata[i];
-       vif.drv_cb.WSTRB  <= req.wstrb[i];
-       if(i==req.wdata.size()-1) begin
+       vif.drv_cb.WDATA  <= w_seq.wdata[i];
+       vif.drv_cb.WSTRB  <= w_seq.wstrb[i];
+       if(i==w_seq.wdata.size()-1) begin
        vif.drv_cb.WLAST <= 1'b1;
        end else begin
        vif.drv_cb.WLAST <= 1'b0;  
@@ -182,29 +197,43 @@ class axi_driver extends uvm_driver#(axi_seq_item);
       end while (!vif.drv_cb.WREADY);
      end
      
-    
+     if(w_queue.size()==0) begin
      vif.drv_cb.WVALID <= 1'b0;
      vif.drv_cb.WLAST  <= 1'b0;
-       
-    
+     end  
+    end
   endtask :W_channel
   
-  //Write Data Response transaction
-   task B_channel();
-    
-      @(vif.drv_cb);
-    //data will drive
-     vif.drv_cb.BREADY <= 1'b1;
-     
-     do begin
-       @(vif.drv_cb);  
-     end while (vif.drv_cb.BVALID==0);
-     
-     vif.drv_cb.BREADY <= 1'b0;
-       
-    
-  endtask :B_channel
-  
+  task B_channel();
+    axi_seq_item b_seq;
+    bit [7:0]    bid_val;
+    forever begin
+      wait (currnet_trns > 0);
+      vif.drv_cb.BREADY <= 1'b1;
+
+      do begin
+        @(vif.drv_cb);
+      end while (vif.drv_cb.BVALID == 0);
+
+      bid_val = vif.drv_cb.BID;
+      if (b_queue.exists(bid_val) && b_queue[bid_val].size() > 0) begin
+        b_seq       = b_queue[bid_val].pop_back();
+        b_seq.bid   = bid_val;
+        b_seq.bresp = vif.drv_cb.BRESP;
+        currnet_trns--;
+      end else begin
+        `uvm_error("DRV_BID_ERR",
+                   $sformatf("Unexpected BID=0x%0h with no matching AWID", bid_val));
+      end
+
+      if (currnet_trns == 0) begin
+        vif.drv_cb.BREADY <= 1'b0;
+      end
+    end
+  endtask : B_channel 
   endclass:axi_driver
+
+
+
 
 `endif
