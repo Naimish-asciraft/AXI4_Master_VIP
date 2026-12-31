@@ -155,13 +155,29 @@ class axi_seq_item extends uvm_sequence_item;
   
   
   function void do_print(uvm_printer printer=null);
+    uvm_table_printer table_printer=new(); 
     if(printer==null)
-     printer=uvm_default_printer; 
+    //printer=uvm_default_printer; 
+    printer=table_printer; 
       
     super.do_print(printer);
     printer.print_string("AXI_TXN", convert2string());
   endfunction
-  
+
+  function void post_randomize();
+   wdata = new[awlen + 1];
+  foreach (wdata[i]) begin
+    wdata[i] = $urandom();
+  end
+  // wstrb bhi isi tarah resize kar sakte hain agar dynamic hai
+  wstrb = new[awlen + 1];
+  foreach (wstrb[i]) begin
+    wstrb[i] = 4'hF;
+  end   
+ `uvm_info("WDATA VALUE",$sformatf("\n wdata:%0p", wdata),UVM_LOW); 
+  endfunction
+
+    
 endclass:axi_seq_item
 
 
